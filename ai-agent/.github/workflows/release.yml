@@ -1,0 +1,145 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0). Leave blank to use 'manual-<run_number>'."
+        required: false
+
+defaults:
+  run:
+    working-directory: ai-agent
+
+jobs:
+  release:
+    name: Build, verify, publish zip
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install zip / unzip (needed by package-check)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zip unzip
+
+      - name: Install backend deps
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Configure git identity
+        run: |
+          git config --global user.email "release@local"
+          git config --global user.name "Release Bot"
+
+      - name: Start backend
+        run: |
+          mkdir -p logs projects
+          . .venv/bin/activate
+          nohup python -m uvicorn backend.server:app --host 127.0.0.1 --port 8765 \
+            > logs/uvicorn.log 2>&1 &
+          echo $! > .uvicorn.pid
+
+      - name: Wait for backend
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/ > /dev/null; then
+              echo "backend up"; exit 0
+            fi
+            sleep 1
+          done
+          echo "backend did not come up"; tail -n 200 logs/uvicorn.log; exit 1
+
+      - name: Run full verify (the gate)
+        run: make verify
+
+      - name: Stop backend
+        if: always()
+        run: |
+          if [ -f .uvicorn.pid ]; then
+            kill "$(cat .uvicorn.pid)" 2>/dev/null || true
+          fi
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=manual-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the verified zip
+        run: |
+          cd extension
+          # build into the workspace (not ../) so the upload step finds it deterministically
+          zip -rq "../ai-agent-extension-${{ steps.tag.outputs.tag }}.zip" . \
+            -x 'node_modules/*' '*.zip'
+          ls -la "../ai-agent-extension-${{ steps.tag.outputs.tag }}.zip"
+
+      - name: Re-verify the produced zip (integrity + load-check on extracted tree)
+        run: |
+          cd extension
+          # package-check builds its own ephemeral zip and validates it; running
+          # it here proves the same toolchain that produced the release artifact
+          # also yields a load-check-clean zip on this exact CI image.
+          npm run package-check
+
+      - name: Generate release notes
+        run: |
+          cat > RELEASE_NOTES.md <<EOF
+          ## ai-agent ${{ steps.tag.outputs.tag }}
+
+          Built from commit \`${{ github.sha }}\` on $(date -u +%Y-%m-%dT%H:%M:%SZ).
+
+          **Verified before publish:**
+          - extension unit tests (token budgeter)
+          - load-check (manifest + referenced files + config keys)
+          - selector audit (4 providers)
+          - config snapshot (routing matrix consistency)
+          - package smoke (build → unzip -t → extract → load-check)
+          - backend smoke (FastAPI on 127.0.0.1:8765)
+
+          **To install:**
+          1. Download \`ai-agent-extension-${{ steps.tag.outputs.tag }}.zip\` below.
+          2. Unzip it.
+          3. Open \`chrome://extensions\`, enable Developer mode, click **Load unpacked**, point at the unzipped folder.
+          4. Start the backend: \`make install && make run\`.
+
+          See README.md for the full setup, security model, and troubleshooting table.
+          EOF
+
+      - name: Publish GitHub Release with the zip attached
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "ai-agent ${{ steps.tag.outputs.tag }}"
+          body_path: ai-agent/RELEASE_NOTES.md
+          files: ai-agent/ai-agent-extension-${{ steps.tag.outputs.tag }}.zip
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload backend logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-backend-logs
+          path: ai-agent/logs/

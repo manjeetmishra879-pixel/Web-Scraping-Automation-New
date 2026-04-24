@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    paths:
+      - "ai-agent/**"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "ai-agent/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: ai-agent
+
+jobs:
+  verify:
+    name: Verify (extension + backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Syntax-check all extension JS
+        run: |
+          set -e
+          fail=0
+          while IFS= read -r f; do
+            if ! node --check "$f"; then
+              echo "::error file=$f::syntax error"
+              fail=1
+            fi
+          done < <(find extension -name "*.js" -type f)
+          exit $fail
+
+      - name: Validate JSON files
+        run: |
+          set -e
+          for f in extension/manifest.json extension/config.json extension/package.json memory/*.json; do
+            echo "checking $f"
+            node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))"
+          done
+
+      - name: Install backend deps (creates .venv so 'make verify' runs smoke)
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Configure git identity (for commit/rollback test)
+        run: |
+          git config --global user.email "ci@local"
+          git config --global user.name "CI"
+
+      - name: Start backend
+        run: |
+          mkdir -p logs projects
+          . .venv/bin/activate
+          nohup python -m uvicorn backend.server:app --host 127.0.0.1 --port 8765 \
+            > logs/uvicorn.log 2>&1 &
+          echo $! > .uvicorn.pid
+
+      - name: Wait for backend
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/ > /dev/null; then
+              echo "backend up"; exit 0
+            fi
+            sleep 1
+          done
+          echo "backend did not come up in time"
+          tail -n 200 logs/uvicorn.log || true
+          exit 1
+
+      - name: Run 'make verify' (extension check + backend smoke)
+        run: make verify
+
+      - name: Stop backend
+        if: always()
+        run: |
+          if [ -f .uvicorn.pid ]; then
+            kill "$(cat .uvicorn.pid)" 2>/dev/null || true
+          fi
+
+      - name: Upload backend logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-logs
+          path: ai-agent/logs/

@@ -1,0 +1,44 @@
+# CODEOWNERS — auto-requests reviewers on PRs.
+# Replace the @placeholder handles with real GitHub usernames or teams.
+# Last matching pattern wins, so order matters.
+
+# Default fallback for anything not matched below.
+*                                   @placeholder-maintainer
+
+# Backend (FastAPI, security, git, test runner, watcher).
+/ai-agent/backend/                  @placeholder-backend
+/ai-agent/backend/security.py       @placeholder-backend @placeholder-security
+/ai-agent/backend/git_manager.py    @placeholder-backend
+/ai-agent/backend/test_runner.py    @placeholder-backend
+/ai-agent/backend/test_smoke.py     @placeholder-backend
+
+# Extension core (router, planner, executor, token manager, state machine).
+/ai-agent/extension/core/           @placeholder-extension
+
+# Provider adapters — DOM selectors break often, keep a dedicated owner.
+/ai-agent/extension/adapters/       @placeholder-adapters
+
+# Service worker, content script, popup, IDE panel.
+/ai-agent/extension/background.js   @placeholder-extension
+/ai-agent/extension/content.js      @placeholder-extension
+/ai-agent/extension/popup.*         @placeholder-extension
+/ai-agent/extension/ui/             @placeholder-extension @placeholder-design
+
+# Manifest / config / runtime knobs.
+/ai-agent/extension/manifest.json   @placeholder-extension @placeholder-security
+/ai-agent/extension/config.json     @placeholder-extension
+
+# Helper scripts (budget CLI, selector audit, config snapshot).
+/ai-agent/extension/scripts/        @placeholder-extension
+
+# CI, Docker, install/run scripts, Makefile.
+/ai-agent/.github/                  @placeholder-devops
+/ai-agent/Dockerfile                @placeholder-devops
+/ai-agent/docker-compose.yml        @placeholder-devops
+/ai-agent/scripts/                  @placeholder-devops
+/ai-agent/Makefile                  @placeholder-devops
+
+# Docs.
+/ai-agent/README.md                 @placeholder-docs
+/ai-agent/CONTRIBUTING.md           @placeholder-docs
+/ai-agent/docs/                     @placeholder-docs

@@ -1,0 +1,14 @@
+**/__pycache__
+**/*.pyc
+**/.venv
+**/venv
+**/.env
+**/.git
+**/.github
+extension
+logs/*
+!logs/.gitkeep
+projects/*
+!projects/.gitkeep
+*.zip
+.DS_Store

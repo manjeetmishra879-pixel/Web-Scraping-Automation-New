@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Installed via `make hooks`. Bypass with `git push --no-verify` (not recommended).
+set -e
+
+cd "$(git rev-parse --show-toplevel)/ai-agent" 2>/dev/null || cd "$(git rev-parse --show-toplevel)"
+
+echo ">>> pre-push: running 'make verify'"
+if ! make --no-print-directory verify; then
+  echo ""
+  echo "pre-push BLOCKED: 'make verify' failed."
+  echo "Fix the failure, or bypass intentionally with: git push --no-verify"
+  exit 1
+fi
+echo ">>> pre-push: OK"
